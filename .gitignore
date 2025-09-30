@@ -1,3 +1,4 @@
 # Ignore the build directory inside the code folder (generated artifacts)
 /code/build/
 /code/cmake-build-*
+/code/output/
