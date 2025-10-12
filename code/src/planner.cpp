@@ -8,6 +8,9 @@
 #include <vector>
 #include <array>
 #include <algorithm>
+#include <unordered_map>
+#include <unordered_set>
+#include <queue>
 
 #include <tuple>
 #include <string>
@@ -147,7 +150,6 @@ bool equalDoubleArrays(double *v1, double *v2, int size)
 	{
 		if (abs(v1[i] - v2[i]) > 1e-3)
 		{
-			cout << endl;
 			return false;
 		}
 	}
@@ -323,6 +325,144 @@ int IsValidArmConfiguration(double *angles, int numofDOFs, double *map,
 	return 1;
 }
 
+bool localPlannerConnect(
+	double *map,
+	int x_size,
+	int y_size,
+	double *armstart_anglesV_rad,
+	double *armgoal_anglesV_rad,
+	int numofDOFs
+)
+{
+	double distance = 0;
+	int i, j;
+	// Find the maximum distance
+	for (j = 0; j < numofDOFs; j++)
+	{
+		if (distance < fabs(armstart_anglesV_rad[j] - armgoal_anglesV_rad[j]))
+			distance = fabs(armstart_anglesV_rad[j] - armgoal_anglesV_rad[j]);
+	}
+	int numofsamples = (int)(distance / (PI / 20));
+
+	// Q: Do we move by PI/20 each time?
+
+	// If the maximum distance is small, consider the arm to be already at the goal
+	if (numofsamples < 2)
+	{
+		// printf("The two neighbors are super close. Can connect them directly.\n");
+		return true;
+	}
+
+	for (i = 0; i < numofsamples; i++)
+	{
+		double *config = (double *)malloc(numofDOFs * sizeof(double));
+		for (j = 0; j < numofDOFs; j++)
+		{
+			// linear interpolation
+			config[j] = armstart_anglesV_rad[j] + ((double)(i) / (numofsamples - 1)) * (armgoal_anglesV_rad[j] - armstart_anglesV_rad[j]);
+		}
+		if (!IsValidArmConfiguration(config, numofDOFs, map, x_size, y_size))
+		{
+			// printf("Cannot connect the two neighbors. Invalid arm configuration.\n");
+			free(config);
+			return false;
+		}
+		free(config);
+	}
+
+	return true;
+}
+
+// Node structure
+struct Node
+{
+	double * joint_angles;
+	std::vector<Node *> neighbors;
+	double g_val;
+	double h_val;
+	double f_val;
+	Node * parent;
+};
+
+size_t getHashKey(const double *joint_angles, int numofDOFs) {
+	size_t seed = numofDOFs;
+	for (int i = 0; i < numofDOFs; i++) {
+		const double& angle = joint_angles[i];
+		// Use std::hash on float and combine using a simple hash combine
+		seed ^= std::hash<double>()(angle) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+	}
+	return seed;
+}
+
+bool areNeighbors(const Node *node1, const Node *node2, double radius, int numofDOFs) {
+	// Compute the euclidean distance between the two nodes
+	double distance = 0;
+	for(int i = 0; i < numofDOFs; i++){
+		distance += pow(node1->joint_angles[i] - node2->joint_angles[i], 2);
+	}
+	distance = sqrt(distance);
+	return distance <= radius;
+}
+
+Node * getNearestConnectableNode(double *map, int x_size, int y_size, const Node * node, const std::unordered_map<size_t, Node *> &graphSet, int numofDOFs){
+    // Define a comparator for the priority queue (lower distance has higher priority)
+    struct NodeDistanceCompare {
+        const Node* targetNode;
+        int numofDOFs;
+        NodeDistanceCompare(const Node* node, int n) : targetNode(node), numofDOFs(n) {}
+        bool operator()(const Node* a, const Node* b) const {
+            double distA = 0, distB = 0;
+            for (int i = 0; i < numofDOFs; ++i) {
+                distA += pow(a->joint_angles[i] - targetNode->joint_angles[i], 2);
+                distB += pow(b->joint_angles[i] - targetNode->joint_angles[i], 2);
+            }
+            return distA > distB; // smaller distance = higher priority
+        }
+    };
+
+    std::priority_queue<Node*, std::vector<Node*>, NodeDistanceCompare>
+        nearestQueue(NodeDistanceCompare(node, numofDOFs));
+
+    for (const auto& pair : graphSet) {
+        nearestQueue.push(pair.second);
+    }
+
+    while (!nearestQueue.empty()) {
+        Node* nearest = nearestQueue.top();
+        nearestQueue.pop();
+        // Use localPlannerConnect to check if there is a collision-free connection
+        // localPlannerConnect expects: map, x_size, y_size, config1, config2, numofDOFs
+        if (localPlannerConnect(map, x_size, y_size, node->joint_angles, nearest->joint_angles, numofDOFs)) {
+            return nearest;
+        }
+    }
+    return nullptr;
+}
+
+struct CompareNode
+{
+    bool operator()(const Node *a, const Node *b) const
+    {
+        return a->f_val > b->f_val; // lowest f at the top
+    }
+};
+
+double getHeuristic(const Node *node, const Node *goal, int numofDOFs){
+	double distance = 0;
+	for(int i=0; i<numofDOFs; i++){
+		distance += pow(node->joint_angles[i] - goal->joint_angles[i], 2);
+	}
+	return sqrt(distance);
+}
+
+double getGValue(const Node *node, const Node *goal, int numofDOFs){
+	double distance = 0;
+	for(int i=0; i<numofDOFs; i++){
+		distance += pow(node->joint_angles[i] - goal->joint_angles[i], 2);
+	}
+	return sqrt(distance);
+}
+
 //*******************************************************************************************************************//
 //                                                                                                                   //
 //                                          DEFAULT PLANNER FUNCTION                                                 //
@@ -347,17 +487,23 @@ void planner(
 
 	double distance = 0;
 	int i, j;
+	// Find the maximum distance
 	for (j = 0; j < numofDOFs; j++)
 	{
 		if (distance < fabs(armstart_anglesV_rad[j] - armgoal_anglesV_rad[j]))
 			distance = fabs(armstart_anglesV_rad[j] - armgoal_anglesV_rad[j]);
 	}
 	int numofsamples = (int)(distance / (PI / 20));
+
+	// Q: Do we move by PI/20 each time?
+
+	// If the maximum distance is small, consider the arm to be already at the goal
 	if (numofsamples < 2)
 	{
 		printf("the arm is already at the goal\n");
 		return;
 	}
+
 	*plan = (double **)malloc(numofsamples * sizeof(double *));
 	int firstinvalidconf = 1;
 	for (i = 0; i < numofsamples; i++)
@@ -365,6 +511,7 @@ void planner(
 		(*plan)[i] = (double *)malloc(numofDOFs * sizeof(double));
 		for (j = 0; j < numofDOFs; j++)
 		{
+			// linear interpolation
 			(*plan)[i][j] = armstart_anglesV_rad[j] + ((double)(i) / (numofsamples - 1)) * (armgoal_anglesV_rad[j] - armstart_anglesV_rad[j]);
 		}
 		if (!IsValidArmConfiguration((*plan)[i], numofDOFs, map, x_size, y_size) && firstinvalidconf)
@@ -444,6 +591,10 @@ static void plannerRRTStar(
 //                                                                                                                   //
 //*******************************************************************************************************************//
 
+const double NEIGHBOR_RADIUS = PI/20;
+const int MAX_BRANCHING_FACTOR = 10;
+const int INITIAL_NODES_COUNT = 10000;
+
 static void plannerPRM(
 	double *map,
 	int x_size,
@@ -455,7 +606,262 @@ static void plannerPRM(
 	int *planlength)
 {
 	/* TODO: Replace with your implementation */
-	planner(map, x_size, y_size, armstart_anglesV_rad, armgoal_anglesV_rad, numofDOFs, plan, planlength);
+	// planner(map, x_size, y_size, armstart_anglesV_rad, armgoal_anglesV_rad, numofDOFs, plan, planlength);
+	// To set a random seed, use std::mt19937 with a specific value.
+	unsigned int prm_seed = 42; // change this value to set a different seed
+	std::mt19937 gen(prm_seed);
+	std::uniform_real_distribution<> uniformDist(0, 2.0 * PI);
+
+	// Graph: hashmap where key: hash of joint angles and value is the pointer to the node
+	std::unordered_map<size_t, Node *> graphSet;
+
+	// Build a graph with 500 nodes (Pre-processing step)
+	while(graphSet.size() < INITIAL_NODES_COUNT){
+
+		printf("\rBuilding graph with %d nodes", (int)graphSet.size());
+		fflush(stdout);
+
+		// Sample random configuration
+		double * randConfig = new double [numofDOFs];
+		for(int i=0; i<numofDOFs; i++){
+			randConfig[i] = uniformDist(gen);
+		}
+
+		// Check if free from collisions
+		if(!IsValidArmConfiguration(randConfig, numofDOFs, map, x_size, y_size)){
+			continue;
+		}
+
+		// Add to graph
+		size_t key = getHashKey(randConfig, numofDOFs);
+		Node * newNode = new Node{randConfig, {}};
+
+		bool isUnique = true;
+		// Iterate over the existing nodes in the graph
+		for(auto it = graphSet.begin(); it != graphSet.end() && newNode->neighbors.size() < MAX_BRANCHING_FACTOR; it++){
+			Node * existingNode = it->second;
+			if(!areNeighbors(existingNode, newNode, NEIGHBOR_RADIUS, numofDOFs)){
+				continue;
+			}
+
+			if(equalDoubleArrays(existingNode->joint_angles, newNode->joint_angles, numofDOFs)){
+				isUnique = false;
+				continue;
+			}
+
+			// Limit the branching factor of neighbor nodes
+			if(existingNode->neighbors.size() >= MAX_BRANCHING_FACTOR){
+				continue;
+			}
+
+			existingNode->neighbors.push_back(newNode);
+			newNode->neighbors.push_back(existingNode);
+		}
+
+		if(isUnique){
+			graphSet[key] = newNode;
+		}
+	}
+
+	std::cout << "Number of nodes in the graph: " << graphSet.size() << std::endl;
+
+	cout << "Printing all the nodes in the graph" << endl;
+	// Print all the nodes in the graph
+	for(auto it = graphSet.begin(); it != graphSet.end(); it++){
+		Node * node = it->second;
+		cout << "Node: " ;
+		for(int i = 0; i < numofDOFs; i++){
+			cout << node->joint_angles[i] << " ";
+		}
+
+		cout << "Neighbors: " << node->neighbors.size();
+		cout << endl;
+	}
+
+	// Find path from start to goal (Query step)
+
+	// Create goal node
+	Node * goalNode = new Node{armgoal_anglesV_rad, {}};
+	// Create start node
+	Node * startNode = new Node{armstart_anglesV_rad, {}};
+
+	// Connect start to the nearest node
+	// TODO: The nearest nodes might not always connect
+	Node * startNearestNode = getNearestConnectableNode(map, x_size, y_size, startNode, graphSet, numofDOFs);
+	if(startNearestNode == nullptr){
+		cout << "No nearest connectable node found for start" << endl;
+		return;
+	}
+	startNode->neighbors.push_back(startNearestNode);
+	startNearestNode->neighbors.push_back(startNode);
+	cout << "Connected (";
+	for(int i = 0; i < numofDOFs; i++) {
+		cout << startNode->joint_angles[i];
+		if(i != numofDOFs-1) cout << ", ";
+	}
+	cout << ") and (";
+	for(int i = 0; i < numofDOFs; i++) {
+		cout << startNearestNode->joint_angles[i];
+		if(i != numofDOFs-1) cout << ", ";
+	}
+	cout << ")" << endl;
+
+
+
+	// Connect goal to the nearest node
+	// TODO: The nearest nodes might not always connect
+	Node * goalNearestNode = getNearestConnectableNode(map, x_size, y_size, goalNode, graphSet, numofDOFs);
+	if(goalNearestNode == nullptr){
+		cout << "No nearest connectable node found for goal" << endl;
+		return;
+	}
+	goalNode->neighbors.push_back(goalNearestNode);
+	goalNearestNode->neighbors.push_back(goalNode);
+	cout << "Connected (";
+	for(int i = 0; i < numofDOFs; i++) {
+		cout << goalNode->joint_angles[i];
+		if(i != numofDOFs-1) cout << ", ";
+	}
+	cout << ") and (";
+	for(int i = 0; i < numofDOFs; i++) {
+		cout << goalNearestNode->joint_angles[i];
+		if(i != numofDOFs-1) cout << ", ";
+	}
+	cout << ")" << endl;
+
+
+	// Add goal and start nodes to graph
+	graphSet[getHashKey(armgoal_anglesV_rad, numofDOFs)] = goalNode;
+	graphSet[getHashKey(armstart_anglesV_rad, numofDOFs)] = startNode;
+
+	// Do A* search
+	std::priority_queue<Node *, std::vector<Node *>, CompareNode> openSet;
+	std::unordered_set<size_t> closedSet;
+	std::unordered_map<size_t, double> bestGVals;
+
+	// Configure the start node
+	startNode->g_val = 0;
+	startNode->h_val = getHeuristic(startNode, goalNode, numofDOFs);
+	startNode->f_val = startNode->g_val + startNode->h_val;
+	openSet.push(startNode);
+	bestGVals[getHashKey(startNode->joint_angles, numofDOFs)] = startNode->g_val;
+
+	// Count path length
+	int pathLength = 0;
+
+	// Print the start joint angles
+	printf("Start joint angles: ");
+	for(int i = 0; i < numofDOFs; i++){
+		printf("%.3f ", startNode->joint_angles[i]);
+	}
+	printf("\n");
+
+	// Print the goal joint angles
+	printf("Goal joint angles: ");
+	for(int i = 0; i < numofDOFs; i++){
+		printf("%.3f ", goalNode->joint_angles[i]);
+	}
+	printf("\n");
+
+	while(!openSet.empty()){
+		// Pop the state with lowest f value
+		Node* currentNode = openSet.top();
+		openSet.pop();
+
+		// Print the expanded node
+		printf("Expanded node: ");
+		for(int i = 0; i < numofDOFs; i++){
+			printf("%.3f ", currentNode->joint_angles[i]);
+		}
+		printf("\n");
+
+		std::size_t currentNodeKey = getHashKey(currentNode->joint_angles, numofDOFs);
+
+		// Skip if already in closed set
+		if (closedSet.count(currentNodeKey) > 0) {
+            continue;
+        }
+
+		// Lazy deletion: Skip if this state has a higher g value than the best known g value
+        if (bestGVals.find(currentNodeKey) != bestGVals.end() && currentNode->g_val > bestGVals[currentNodeKey]) {
+            continue;
+        }
+
+		// Check if we reached the goal
+        if(currentNode == goalNode){
+			printf("Found path between start and goal\n");
+			Node* curr = currentNode;
+			pathLength++;
+            while(curr->parent != nullptr) {
+                curr = curr->parent;
+				pathLength++;
+            }
+            break;
+		}
+
+		// Add neighbors to open list
+        for (Node* neighbor : currentNode->neighbors)
+        {
+            std::size_t neighborKey = getHashKey(neighbor->joint_angles, numofDOFs);
+
+			// Print the neighbor
+			printf("Neighbor: ");
+			for(int i = 0; i < numofDOFs; i++){
+				printf("%.3f ", neighbor->joint_angles[i]);
+			}
+			printf("\n");
+
+            // Skip if already in closed set
+            if (closedSet.count(neighborKey) > 0)
+            {
+                continue;
+            }
+
+            float newG = getGValue(currentNode, neighbor, numofDOFs);
+            float newH = getHeuristic(neighbor, goalNode, numofDOFs);
+            float newF = newG + newH;
+
+            // If this state is already in open list with a better g value, skip
+            if (bestGVals.find(neighborKey) != bestGVals.end() && newG >= bestGVals[neighborKey])
+            {
+                continue;
+            }
+
+            // Create the new state and add to open list
+            neighbor->g_val = newG;
+            neighbor->h_val = newH;
+            neighbor->f_val = newF;
+            neighbor->parent = currentNode;
+
+            openSet.push(neighbor);
+            bestGVals[neighborKey] = newG;
+        }
+
+		// Add current state to closed set
+		closedSet.insert(currentNodeKey);
+		bestGVals[currentNodeKey] = currentNode->g_val;
+	}
+
+	// Construct the path
+	*planlength = pathLength;
+	*plan = (double **)malloc(pathLength * sizeof(double *));
+	Node * currentNode = goalNode;
+	for(int i = pathLength - 1; i >= 0; i--){
+		(*plan)[i] = (double *)malloc(numofDOFs * sizeof(double));
+		for(int j=0; j<numofDOFs; j++){
+			(*plan)[i][j] = currentNode->joint_angles[j];
+		}
+		currentNode = currentNode->parent;
+	}
+
+	printf("Path length: %d\n", pathLength);
+	// Print the path
+	for(int i = 0; i < pathLength; i++){
+		for(int j = 0; j < numofDOFs; j++){
+			printf("%f ", (*plan)[i][j]);
+		}
+		printf("\n");
+	}
 }
 
 //*******************************************************************************************************************//
