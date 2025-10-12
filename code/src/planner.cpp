@@ -439,6 +439,24 @@ Node * getNearestConnectableNode(double *map, int x_size, int y_size, const Node
     return nullptr;
 }
 
+Node * getNearestNode(const Node * node, const std::unordered_map<size_t, Node *> &graphSet, int numofDOFs){
+	double minDistance = INFINITY;
+	Node * nearestNode = nullptr;
+	for(const auto& pair : graphSet){
+		Node * otherNode = pair.second;
+		double distance = 0;
+		for(int i = 0; i < numofDOFs; i++){
+			distance += pow(node->joint_angles[i] - otherNode->joint_angles[i], 2);
+		}
+		distance = sqrt(distance);
+		if(distance < minDistance){
+			minDistance = distance;
+			nearestNode = otherNode;
+		}
+	}
+	return nearestNode;
+}
+
 struct CompareNode
 {
     bool operator()(const Node *a, const Node *b) const
@@ -461,6 +479,78 @@ double getGValue(const Node *node, const Node *goal, int numofDOFs){
 		distance += pow(node->joint_angles[i] - goal->joint_angles[i], 2);
 	}
 	return sqrt(distance);
+}
+
+Node * getNewConfiguration(double *map, int x_size, int y_size, const Node *qNearest, const Node *qRand, int numofDOFs, double epsilon){
+	// Walk along the edge from qNearest to qRand for epsilon distance
+	// Stop if you reach qRand or reach an obstacle
+	int i, j;
+	// Find the maximum distance across different joint angles
+	double distance = 0;
+	for (j = 0; j < numofDOFs; j++)
+	{
+		if (distance < fabs(qNearest->joint_angles[j] - qRand->joint_angles[j]))
+			distance = fabs(qNearest->joint_angles[j] - qRand->joint_angles[j]);
+	}
+	int numofsamples = (int)(distance / (PI / 20));
+
+	printf("numofsamples: %d\n", numofsamples);
+
+	if (numofsamples < 2){
+		double* newAngles = new double[numofDOFs];
+		for (int j = 0; j < numofDOFs; j++) {
+			newAngles[j] = qRand->joint_angles[j];
+		}
+		Node* qNew = new Node{newAngles, {}};
+		return qNew;
+	}
+
+	// Stores the farthest reachable configuration
+	double *config = (double *)malloc(numofDOFs * sizeof(double));
+	double* configTemp = (double *)malloc(numofDOFs * sizeof(double));
+
+	bool isTrapped = true;
+
+	// Walk along the edge from qNearest to qRand for epsilon distance
+	for (i = 0; i < numofsamples; i++)
+	{
+		for (j = 0; j < numofDOFs; j++)
+		{
+			// linear interpolation
+			configTemp[j] = qNearest->joint_angles[j] + ((double)(i) / (numofsamples - 1)) * (qRand->joint_angles[j] - qNearest->joint_angles[j]);
+		}
+
+		// Break if the distance is greater than epsilon
+		double distance = 0;
+		for(int j = 0; j < numofDOFs; j++){
+			distance += pow(configTemp[j] - qNearest->joint_angles[j], 2);
+		}
+		distance = sqrt(distance);
+		if(distance > epsilon){
+			free(configTemp);
+			break;
+		}
+
+		// Break if encountered an obstacle
+		if (!IsValidArmConfiguration(configTemp, numofDOFs, map, x_size, y_size))
+		{
+			free(configTemp);
+			break;
+		}
+
+		// Copy the configTemp to config
+		for(int j = 0; j < numofDOFs; j++){
+			config[j] = configTemp[j];
+		}
+		isTrapped = false;
+	}
+
+	if(isTrapped){
+		return nullptr;
+	}
+
+	Node* qNew = new Node{config, {}};
+	return qNew;
 }
 
 //*******************************************************************************************************************//
@@ -541,8 +631,98 @@ static void plannerRRT(
 	double ***plan,
 	int *planlength)
 {
-	/* TODO: Replace with your implementation */
-	planner(map, x_size, y_size, armstart_anglesV_rad, armgoal_anglesV_rad, numofDOFs, plan, planlength);
+
+	const double epsilon = PI/10;
+	const int maxIterations = 1e5;
+	const double goalRadius = PI/20;
+	const float goalConditionProb = 0.10;
+
+	*plan = NULL;
+	*planlength = 0;
+
+	unsigned int prm_seed = 42; // change this value to set a different seed
+	std::mt19937 gen(prm_seed);
+	std::uniform_real_distribution<> uniformDist(0, 2.0 * PI);
+	std::uniform_real_distribution<> goalProbDist(0.0, 1.0);
+
+	std::unordered_map<size_t, Node *> graphSet;
+
+	// Initialize the graph
+	Node* startNode = new Node{armstart_anglesV_rad, {}};
+	graphSet[getHashKey(armstart_anglesV_rad, numofDOFs)] = startNode;
+
+	Node* goalNode = new Node{armgoal_anglesV_rad, {}};
+
+	while(graphSet.size() < maxIterations){
+
+		// printf("\rRRT Graph Size: %d", (int)graphSet.size());
+
+
+		// Randomly sample a configuration with goal conditioning
+		double * randConfig = new double [numofDOFs];
+		if(goalProbDist(gen) < goalConditionProb){
+			for(int i=0; i<numofDOFs; i++){
+				randConfig[i] = armgoal_anglesV_rad[i];
+			}
+			cout << "Sampled goal configuration" << endl;
+		} else {
+			for(int i=0; i<numofDOFs; i++){
+				randConfig[i] = uniformDist(gen);
+			}
+		}
+
+		Node * qRand = new Node{randConfig, {}};
+		Node * qNearest = getNearestNode(qRand, graphSet, numofDOFs);
+		Node * qNew = getNewConfiguration(map, x_size, y_size, qNearest, qRand, numofDOFs, epsilon);
+
+		if(qNew == nullptr){
+			cout << "qNearest is trapped for qRand" << endl;
+			continue;
+		}
+
+		// Add qNew to graph
+		qNew->neighbors.push_back(qNearest);
+		qNearest->neighbors.push_back(qNew);
+		qNew->parent = qNearest;
+		graphSet[getHashKey(qNew->joint_angles, numofDOFs)] = qNew;
+
+
+		// Check if qNew is near the goal
+		double distance = 0;
+		for(int i=0; i<numofDOFs; i++){
+			distance += pow(qNew->joint_angles[i] - armgoal_anglesV_rad[i], 2);
+		}
+		distance = sqrt(distance);
+		if(distance < goalRadius){
+			cout << "Found path between start and goal" << endl;
+			goalNode->parent = qNew;
+			Node* curr = goalNode;
+
+			// Find the length of the path
+			int pathLength = 0;
+			while(curr != nullptr){
+				curr = curr->parent;
+				pathLength++;
+			}
+
+			// Allocate memory for the plan
+			*plan = (double **)malloc(pathLength * sizeof(double *));
+			*planlength = pathLength;
+
+			// Reconstruct the path
+			curr = goalNode;
+			for(int i = pathLength - 1; i >= 0; i--){
+				(*plan)[i] = (double *)malloc(numofDOFs * sizeof(double));
+				for(int j = 0; j < numofDOFs; j++){
+					(*plan)[i][j] = curr->joint_angles[j];
+				}
+				curr = curr->parent;
+			}
+
+			return;
+		}
+
+	}
 }
 
 //*******************************************************************************************************************//
