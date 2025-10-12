@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <queue>
+#include <chrono>
 
 #include <tuple>
 #include <string>
@@ -494,7 +495,7 @@ Node * getNewConfiguration(double *map, int x_size, int y_size, const Node *qNea
 	}
 	int numofsamples = (int)(distance / (PI / 20));
 
-	printf("numofsamples: %d\n", numofsamples);
+	// printf("numofsamples: %d\n", numofsamples);
 
 	if (numofsamples < 2){
 		double* newAngles = new double[numofDOFs];
@@ -512,7 +513,7 @@ Node * getNewConfiguration(double *map, int x_size, int y_size, const Node *qNea
 	bool isTrapped = true;
 
 	// Walk along the edge from qNearest to qRand for epsilon distance
-	for (i = 0; i < numofsamples; i++)
+	for (i = 1; i < numofsamples; i++)
 	{
 		for (j = 0; j < numofDOFs; j++)
 		{
@@ -632,6 +633,9 @@ static void plannerRRT(
 	int *planlength)
 {
 
+	// Get starting time
+	auto start = std::chrono::high_resolution_clock::now();
+
 	const double epsilon = PI/10;
 	const int maxIterations = 1e5;
 	const double goalRadius = PI/20;
@@ -655,8 +659,8 @@ static void plannerRRT(
 
 	while(graphSet.size() < maxIterations){
 
-		// printf("\rRRT Graph Size: %d", (int)graphSet.size());
-
+		printf("\rRRT Graph Size: %d", (int)graphSet.size());
+		fflush(stdout);
 
 		// Randomly sample a configuration with goal conditioning
 		double * randConfig = new double [numofDOFs];
@@ -664,7 +668,7 @@ static void plannerRRT(
 			for(int i=0; i<numofDOFs; i++){
 				randConfig[i] = armgoal_anglesV_rad[i];
 			}
-			cout << "Sampled goal configuration" << endl;
+			// cout << "Sampled goal configuration" << endl;
 		} else {
 			for(int i=0; i<numofDOFs; i++){
 				randConfig[i] = uniformDist(gen);
@@ -676,7 +680,7 @@ static void plannerRRT(
 		Node * qNew = getNewConfiguration(map, x_size, y_size, qNearest, qRand, numofDOFs, epsilon);
 
 		if(qNew == nullptr){
-			cout << "qNearest is trapped for qRand" << endl;
+			// cout << "qNearest is trapped for qRand" << endl;
 			continue;
 		}
 
@@ -719,6 +723,12 @@ static void plannerRRT(
 				curr = curr->parent;
 			}
 
+
+			// Get ending time
+			auto end = std::chrono::high_resolution_clock::now();
+			auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
+			cout << "RRT Connect Time: " << duration.count() << " milliseconds" << endl;
+
 			return;
 		}
 
@@ -741,8 +751,186 @@ static void plannerRRTConnect(
 	double ***plan,
 	int *planlength)
 {
-	/* TODO: Replace with your implementation */
-	planner(map, x_size, y_size, armstart_anglesV_rad, armgoal_anglesV_rad, numofDOFs, plan, planlength);
+	const int maxIterations = 1e5;
+	const double epsilon = PI/10;
+
+	*plan = NULL;
+	*planlength = 0;
+
+	unsigned int prm_seed = 42;
+	std::mt19937 gen(prm_seed);
+	std::uniform_real_distribution<> uniformDist(0, 2.0 * PI);
+
+	// Initialize the graph
+	std::unordered_map<size_t, Node *> startGraphSet;
+	std::unordered_map<size_t, Node *> goalGraphSet;
+	Node* startNode = new Node{armstart_anglesV_rad, {}};
+	Node* goalNode = new Node{armgoal_anglesV_rad, {}};
+	startGraphSet[getHashKey(armstart_anglesV_rad, numofDOFs)] = startNode;
+	goalGraphSet[getHashKey(armgoal_anglesV_rad, numofDOFs)] = goalNode;
+
+	// To implement swapping
+	std::unordered_map<size_t, Node *> * treeA = &startGraphSet;
+	std::unordered_map<size_t, Node *> * treeB = &goalGraphSet;
+	Node* rootA = startNode;
+	Node* rootB = goalNode;
+
+	// cout << "Starting RRT Connect" << endl;
+
+	while(startGraphSet.size() < maxIterations && goalGraphSet.size() < maxIterations){
+
+		// cout << "RRT Connect Graph Size: " << (int)startGraphSet.size() + (int)goalGraphSet.size() << endl;
+		// printf("\rRRT Connect Graph Size: %d", (int)startGraphSet.size() + (int)goalGraphSet.size());
+
+		// Randomly sample a configuration
+		double * randConfig = new double [numofDOFs];
+		for(int i=0; i<numofDOFs; i++){
+			randConfig[i] = uniformDist(gen);
+		}
+		Node * qRand = new Node{randConfig, {}};
+		// cout << "Sampled random configuration" << endl;
+
+		// Get the nearest node in the tree
+		Node * qNearestA = getNearestNode(qRand, *treeA, numofDOFs);
+		// cout << "Got nearest node in treeA" << endl;
+
+		// Try extending the treeA with qRand
+		Node * qNewA = getNewConfiguration(map, x_size, y_size, qNearestA, qRand, numofDOFs, epsilon);
+		// cout << "Got new configuration in treeA" << endl;
+
+		// If unable to extend treeA, swap trees and try again
+		if(qNewA == nullptr){
+			// cout << "qNearest is trapped for qRand" << endl;
+			std::swap(treeA, treeB);
+			std::swap(rootA, rootB);
+			continue;
+		}
+
+		// Add qNew to treeA
+		qNewA->parent = qNearestA;
+		(*treeA)[getHashKey(qNewA->joint_angles, numofDOFs)] = qNewA;
+		qNearestA->neighbors.push_back(qNewA);
+		qNewA->neighbors.push_back(qNearestA);
+		// cout << "Added qNewA to treeA" << endl;
+
+		// Connect qNew to treeB
+		bool treesConnected = false;
+		Node* qNewBConnected = nullptr;
+
+		int debug_i = 0;
+		while(true){
+			debug_i++;
+			// if(debug_i == 10){
+			// 	break;
+			// }
+			Node * qNearestB = getNearestNode(qNewA, *treeB, numofDOFs);
+			Node * qNewB = getNewConfiguration(map, x_size, y_size, qNearestB, qNewA, numofDOFs, epsilon);
+
+			// Check if treeB is trapped for qNew
+			if(qNewB == nullptr){
+				// cout << "qNearestB is trapped for qNewA" << endl;
+				break;
+			}
+
+			// Print entire qNearestB
+			// cout << "qNearestB: ";
+			// for(int i=0; i<numofDOFs; i++){
+			// 	cout << qNearestB->joint_angles[i] << " ";
+			// }
+			// cout << endl;
+
+			// Print entire qNewB
+			// cout << "qNewB: ";
+			// for(int i=0; i<numofDOFs; i++){
+			// 	cout << qNewB->joint_angles[i] << " ";
+			// }
+			// cout << endl;
+
+			// Print the distance between qNewA and qNewB
+			double distance = 0;
+			for(int i=0; i<numofDOFs; i++){
+				distance += pow(qNewA->joint_angles[i] - qNewB->joint_angles[i], 2);
+			}
+			distance = sqrt(distance);
+			// cout << "Distance between qNewA and qNewB: " << distance << endl;
+
+			// Add qNewB to treeB
+			qNewB->parent = qNearestB;
+			(*treeB)[getHashKey(qNewB->joint_angles, numofDOFs)] = qNewB;
+			qNearestB->neighbors.push_back(qNewB);
+			qNewB->neighbors.push_back(qNearestB);
+
+			// Check if qNewB is near qNewA
+			if(equalDoubleArrays(qNewA->joint_angles, qNewB->joint_angles, numofDOFs)){
+				cout << "Connected qNewA and qNewB" << endl;
+				treesConnected = true;
+				qNewBConnected = qNewB;
+				break;
+			}
+		}
+		// cout << "Extended treeB with qNewA" << endl;
+
+		if(treesConnected){
+			// Find length from NewA to rootA
+			int pathLengthA = 0;
+			Node* currA = qNewA;
+			while(currA != nullptr){
+				currA = currA->parent;
+				pathLengthA++;
+			}
+			// cout << "Path length from qNewA to rootA: " << pathLengthA << endl;
+
+			// Find length from NewB to rootB
+			int pathLengthB = 0;
+			Node* currB = qNewBConnected;
+			while(currB != nullptr){
+				currB = currB->parent;
+				pathLengthB++;
+			}
+			// cout << "Path length from qNewBConnected to rootB: " << pathLengthB << endl;
+			*planlength = pathLengthA + pathLengthB;
+
+			// Find the path
+			*plan = (double **)malloc((*planlength) * sizeof(double *));
+			cout << "Plan length: " << *planlength << endl;
+			// Ensure treeA has start node
+			if(rootA != startNode){
+				std::swap(treeA, treeB);
+				std::swap(rootA, rootB);
+				std::swap(pathLengthA, pathLengthB);
+				std::swap(qNewA, qNewBConnected);
+				cout << "Swapped trees and roots" << endl;
+			}
+
+			// Add path from start to qNewA to plan
+			Node* curr = qNewA;
+			for(int i = pathLengthA - 1; i >= 0; i--){
+				(*plan)[i] = (double *)malloc(numofDOFs * sizeof(double));
+				for(int j = 0; j < numofDOFs; j++){
+					(*plan)[i][j] = curr->joint_angles[j];
+				}
+				curr = curr->parent;
+			}
+			cout << "Added path from start to qNewA to plan" << endl;
+
+			// Add path from qNewBConnected to goal to plan
+			curr = qNewBConnected;
+			for(int i = pathLengthA; i < *planlength; i++){
+				(*plan)[i] = (double *)malloc(numofDOFs * sizeof(double));
+				for(int j = 0; j < numofDOFs; j++){
+					(*plan)[i][j] = curr->joint_angles[j];
+				}
+				curr = curr->parent;
+			}
+			cout << "Added path from qNewBConnected to goal to plan" << endl;
+			cout << "Found path between start and goal" << endl;
+
+			return;
+		}
+
+		std::swap(treeA, treeB);
+		std::swap(rootA, rootB);
+	}
 }
 
 //*******************************************************************************************************************//
