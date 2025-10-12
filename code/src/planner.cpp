@@ -949,8 +949,143 @@ static void plannerRRTStar(
 	double ***plan,
 	int *planlength)
 {
-	/* TODO: Replace with your implementation */
-	planner(map, x_size, y_size, armstart_anglesV_rad, armgoal_anglesV_rad, numofDOFs, plan, planlength);
+	// Get starting time
+	auto start = std::chrono::high_resolution_clock::now();
+
+	const int maxIterations = 1e5;
+	const double epsilon = PI/10;
+	const double goalRadius = PI/20;
+	const float goalConditionProb = 0.10;
+	const double rewireRadius = PI/5; // Radius for finding near neighbors for rewiring
+
+	*plan = NULL;
+	*planlength = 0;
+
+	unsigned int prm_seed = 42; // change this value to set a different seed
+	std::mt19937 gen(prm_seed);
+	std::uniform_real_distribution<> uniformDist(0, 2.0 * PI);
+	std::uniform_real_distribution<> goalProbDist(0.0, 1.0);
+
+	// Initialize the graph
+	std::unordered_map<size_t, Node *> graphSet;
+	Node* startNode = new Node{armstart_anglesV_rad, {}};
+	startNode->g_val = 0.0;
+	graphSet[getHashKey(armstart_anglesV_rad, numofDOFs)] = startNode;
+
+	Node* goalNode = new Node{armgoal_anglesV_rad, {}};
+
+	while(graphSet.size() < maxIterations){
+
+		printf("\rRRT Star Graph Size: %d", (int)graphSet.size());
+		fflush(stdout);
+
+		// Randomly sample a configuration with goal conditioning
+		double * randConfig = new double [numofDOFs];
+		if(goalProbDist(gen) < goalConditionProb){
+			for(int i=0; i<numofDOFs; i++){
+				randConfig[i] = armgoal_anglesV_rad[i];
+			}
+		} else {
+			for(int i=0; i<numofDOFs; i++){
+				randConfig[i] = uniformDist(gen);
+			}
+		}
+
+		Node * qRand = new Node{randConfig, {}};
+		Node * qNearest = getNearestNode(qRand, graphSet, numofDOFs);
+		Node * qNew = getNewConfiguration(map, x_size, y_size, qNearest, qRand, numofDOFs, epsilon);
+
+		if(qNew == nullptr){
+			continue;
+		}
+
+		// Find near neighbors for potential rewiring
+		std::vector<Node*> nearNodes;
+		for(const auto& pair : graphSet){
+			Node* node = pair.second;
+			double distance = 0;
+			for(int i=0; i<numofDOFs; i++){
+				distance += pow(node->joint_angles[i] - qNew->joint_angles[i], 2);
+			}
+			distance = sqrt(distance);
+			if(distance <= rewireRadius){
+				nearNodes.push_back(node);
+			}
+		}
+
+		// Find the best parent for qNew (lowest cost path)
+		Node* bestParent = qNearest;
+		double bestCost = qNearest->g_val + getGValue(qNearest, qNew, numofDOFs);
+
+		for(Node* nearNode : nearNodes){
+			if(localPlannerConnect(map, x_size, y_size, nearNode->joint_angles, qNew->joint_angles, numofDOFs)){
+				double cost = nearNode->g_val + getGValue(nearNode, qNew, numofDOFs);
+				if(cost < bestCost){
+					bestCost = cost;
+					bestParent = nearNode;
+				}
+			}
+		}
+
+		// Add qNew to the graph
+		qNew->parent = bestParent;
+		qNew->g_val = bestCost;
+		graphSet[getHashKey(qNew->joint_angles, numofDOFs)] = qNew;
+
+		// Rewire near neighbors
+		for(Node* nearNode : nearNodes){
+			if(nearNode == bestParent) continue;
+
+			if(localPlannerConnect(map, x_size, y_size, qNew->joint_angles, nearNode->joint_angles, numofDOFs)){
+				double newCost = qNew->g_val + getGValue(qNew, nearNode, numofDOFs);
+				if(newCost < nearNode->g_val){
+					// Update parent and cost
+					nearNode->parent = qNew;
+					nearNode->g_val = newCost;
+				}
+			}
+		}
+
+		// Check if qNew is near the goal
+		double distance = 0;
+		for(int i=0; i<numofDOFs; i++){
+			distance += pow(qNew->joint_angles[i] - armgoal_anglesV_rad[i], 2);
+		}
+		distance = sqrt(distance);
+		if(distance < goalRadius){
+			cout << "Found path between start and goal" << endl;
+			goalNode->parent = qNew;
+			Node* curr = goalNode;
+
+			// Find the length of the path
+			int pathLength = 0;
+			while(curr != nullptr){
+				curr = curr->parent;
+				pathLength++;
+			}
+
+			// Allocate memory for the plan
+			*plan = (double **)malloc(pathLength * sizeof(double *));
+			*planlength = pathLength;
+
+			// Reconstruct the path
+			curr = goalNode;
+			for(int i = pathLength - 1; i >= 0; i--){
+				(*plan)[i] = (double *)malloc(numofDOFs * sizeof(double));
+				for(int j = 0; j < numofDOFs; j++){
+					(*plan)[i][j] = curr->joint_angles[j];
+				}
+				curr = curr->parent;
+			}
+
+			// Get ending time
+			auto end = std::chrono::high_resolution_clock::now();
+			auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
+			cout << "RRT Star Time: " << duration.count() << " milliseconds" << endl;
+
+			return;
+		}
+	}
 }
 
 //*******************************************************************************************************************//
