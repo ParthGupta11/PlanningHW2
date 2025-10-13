@@ -1,12 +1,14 @@
 import matplotlib
 
-# matplotlib.use('Agg') # No need to show it
+matplotlib.use("Agg")  # No need to show it
+
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.animation import FuncAnimation, PillowWriter  # For gif
 
 import pdb  # Use this for debugging python!
 import argparse
+import sys
 
 ###############################################################
 ################### Util Functions Below ######################
@@ -127,6 +129,10 @@ def viz():
         fargs=(mapData, solution, args.incPrev),
     )
     ani.save(output_dir + args.gifFilepath, dpi=300, writer=PillowWriter(fps=args.fps))
+
+    plt.close(fig)
+    print("Saved gif!")
+    sys.exit(0)
 
 
 if __name__ == "__main__":

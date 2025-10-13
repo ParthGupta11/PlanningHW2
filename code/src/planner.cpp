@@ -1178,8 +1178,10 @@ static void plannerPRM(
 	int *planlength)
 {
 
-	const double neighborRadius = PI/5;
-	const int maxBranchingFactor = 10;
+	auto start = std::chrono::high_resolution_clock::now();
+
+	const double neighborRadius = PI/3;
+	const int maxBranchingFactor = 15;
 	const int initialNodesCount = 10000;
 	const int addCount = 1000;
 
@@ -1381,13 +1383,17 @@ static void plannerPRM(
 	}
 
 	printf("Path length: %d\n", pathLength);
-	// Print the path
-	for(int i = 0; i < pathLength; i++){
-		for(int j = 0; j < numofDOFs; j++){
-			printf("%f ", (*plan)[i][j]);
-		}
-		printf("\n");
-	}
+	// // Print the path
+	// for(int i = 0; i < pathLength; i++){
+	// 	for(int j = 0; j < numofDOFs; j++){
+	// 		printf("%f ", (*plan)[i][j]);
+	// 	}
+	// 	printf("\n");
+	// }
+
+	auto end = std::chrono::high_resolution_clock::now();
+	auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
+	cout << "PRM Time: " << duration.count() << " milliseconds" << endl;
 }
 
 void generateRandomConfigurations(double *map, int x_size, int y_size, int numofDOFs){
