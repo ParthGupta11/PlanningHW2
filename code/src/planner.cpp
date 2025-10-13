@@ -496,9 +496,7 @@ Node * getNewConfiguration(double *map, int x_size, int y_size, const Node *qNea
 		if (distance < fabs(qNearest->joint_angles[j] - qRand->joint_angles[j]))
 			distance = fabs(qNearest->joint_angles[j] - qRand->joint_angles[j]);
 	}
-	int numofsamples = (int)(distance / (PI / 20));
-
-	// printf("numofsamples: %d\n", numofsamples);
+	int numofsamples = (int)(distance / (PI / 30));
 
 	if (numofsamples < 2){
 		double* newAngles = new double[numofDOFs];
@@ -642,7 +640,7 @@ static void plannerRRT(
 	const double epsilon = PI/10;
 	const int maxIterations = 1e5;
 	const double goalRadius = PI/20;
-	const float goalConditionProb = 0.10;
+	const float goalConditionProb = 0.30;
 
 	*plan = NULL;
 	*planlength = 0;
@@ -682,14 +680,16 @@ static void plannerRRT(
 		Node * qNearest = getNearestNode(qRand, graphSet, numofDOFs);
 		Node * qNew = getNewConfiguration(map, x_size, y_size, qNearest, qRand, numofDOFs, epsilon);
 
+		// Free the temporary randConfig since qRand now owns it
+		delete[] randConfig;
+		delete qRand;
+
 		if(qNew == nullptr){
 			// cout << "qNearest is trapped for qRand" << endl;
 			continue;
 		}
 
 		// Add qNew to graph
-		qNew->neighbors.push_back(qNearest);
-		qNearest->neighbors.push_back(qNew);
 		qNew->parent = qNearest;
 		graphSet[getHashKey(qNew->joint_angles, numofDOFs)] = qNew;
 
@@ -730,7 +730,7 @@ static void plannerRRT(
 			// Get ending time
 			auto end = std::chrono::high_resolution_clock::now();
 			auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
-			cout << "RRT Connect Time: " << duration.count() << " milliseconds" << endl;
+			cout << "RRT Time: " << duration.count() << " milliseconds" << endl;
 
 			return;
 		}
