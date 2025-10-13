@@ -32,6 +32,7 @@
 #define RRTCONNECT 1
 #define RRTSTAR 2
 #define PRM 3
+#define GENERATE_CONFIGS 4
 
 /* Output Arguments */
 #define PLAN_OUT plhs[0]
@@ -1389,6 +1390,76 @@ static void plannerPRM(
 	}
 }
 
+void generateRandomConfigurations(double *map, int x_size, int y_size, int numofDOFs){
+
+	// Set up random number generation
+	unsigned int seed = 42;
+	std::mt19937 gen(seed);
+	std::uniform_real_distribution<> uniformDist(0, 2.0 * PI);
+
+	// We will generate up to 10 valid start-goal pairs
+	const int requiredPairs = 20;
+	const int maxAttempts = 20000; // Prevent infinite loops
+	int attempts = 0;
+	int pairsFound = 0;
+
+	std::cout << "Generating random start-goal pairs for " << numofDOFs << " DOFs..." << std::endl;
+
+	// Open output file in append mode inside OUTPUT_DIR; include DOF count in filename
+	std::string outDir = OUTPUT_DIR;
+	std::string filename = "random_pairs_" + std::to_string(numofDOFs) + "DOF.txt";
+	std::string filepath = outDir + "/" + filename;
+	std::ofstream outputFile(filepath, std::ios::app);
+	if(!outputFile.is_open()) {
+		std::cout << "Error: Could not open file " << filepath << " for writing" << std::endl;
+		return;
+	}
+
+	while(pairsFound < requiredPairs && attempts < maxAttempts) {
+		attempts++;
+
+		// Generate random start
+		double *startConfig = new double[numofDOFs];
+		for(int i = 0; i < numofDOFs; i++) {
+			startConfig[i] = uniformDist(gen);
+		}
+
+		// Generate random goal
+		double *goalConfig = new double[numofDOFs];
+		for(int i = 0; i < numofDOFs; i++) {
+			goalConfig[i] = uniformDist(gen);
+		}
+
+		bool startValid = IsValidArmConfiguration(startConfig, numofDOFs, map, x_size, y_size);
+		bool goalValid = IsValidArmConfiguration(goalConfig, numofDOFs, map, x_size, y_size);
+
+		if(startValid && goalValid) {
+			// Append start and goal in a single row: start...,goal...
+			for(int i = 0; i < numofDOFs; i++) {
+				outputFile << startConfig[i];
+				outputFile << ","; // separator between start and goal parts
+			}
+			for(int i = 0; i < numofDOFs; i++) {
+				outputFile << goalConfig[i];
+				if(i < numofDOFs - 1) outputFile << ",";
+			}
+			outputFile << std::endl;
+			pairsFound++;
+			std::cout << "Saved valid start-goal pair " << pairsFound << "/" << requiredPairs << std::endl;
+		}
+
+		delete[] startConfig;
+		delete[] goalConfig;
+	}
+
+	if(pairsFound < requiredPairs) {
+		std::cout << "Warning: Only found " << pairsFound << " valid start-goal pairs in " << attempts << " attempts" << std::endl;
+	}
+
+	outputFile.close();
+	std::cout << "Saved to " << filepath << std::endl;
+}
+
 //*******************************************************************************************************************//
 //                                                                                                                   //
 //                                                MAIN FUNCTION                                                      //
@@ -1423,6 +1494,13 @@ int main(int argc, char **argv)
 	std::string outputDir = OUTPUT_DIR;
 	string outputFile = outputDir + "/" + argv[6];
 	std::cout << "Writing solution to: " << outputFile << std::endl;
+
+	if (whichPlanner == GENERATE_CONFIGS)
+	{
+		// TODO: Generate random configurations
+		generateRandomConfigurations(map, x_size, y_size, numOfDOFs);
+		return 0;
+	}
 
 	if (!IsValidArmConfiguration(startPos, numOfDOFs, map, x_size, y_size) ||
 		!IsValidArmConfiguration(goalPos, numOfDOFs, map, x_size, y_size))
