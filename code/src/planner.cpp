@@ -343,7 +343,7 @@ bool localPlannerConnect(
 		if (distance < fabs(armstart_anglesV_rad[j] - armgoal_anglesV_rad[j]))
 			distance = fabs(armstart_anglesV_rad[j] - armgoal_anglesV_rad[j]);
 	}
-	int numofsamples = (int)(distance / (PI / 40));
+	int numofsamples = (int)(distance / (PI / 50));
 
 	// If the maximum distance is small, check if both configurations are valid
 	if (numofsamples < 2)
@@ -496,7 +496,7 @@ Node * getNewConfiguration(double *map, int x_size, int y_size, const Node *qNea
 		if (distance < fabs(qNearest->joint_angles[j] - qRand->joint_angles[j]))
 			distance = fabs(qNearest->joint_angles[j] - qRand->joint_angles[j]);
 	}
-	int numofsamples = (int)(distance / (PI / 30));
+	int numofsamples = (int)(distance / (PI / 50));
 
 	if (numofsamples < 2){
 		double* newAngles = new double[numofDOFs];
