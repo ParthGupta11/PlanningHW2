@@ -343,14 +343,17 @@ bool localPlannerConnect(
 		if (distance < fabs(armstart_anglesV_rad[j] - armgoal_anglesV_rad[j]))
 			distance = fabs(armstart_anglesV_rad[j] - armgoal_anglesV_rad[j]);
 	}
-	int numofsamples = (int)(distance / (PI / 20));
+	int numofsamples = (int)(distance / (PI / 40));
 
-	// Q: Do we move by PI/20 each time?
-
-	// If the maximum distance is small, consider the arm to be already at the goal
+	// If the maximum distance is small, check if both configurations are valid
 	if (numofsamples < 2)
 	{
-		// printf("The two neighbors are super close. Can connect them directly.\n");
+		// Check if both start and goal configurations are valid
+		if (!IsValidArmConfiguration(armstart_anglesV_rad, numofDOFs, map, x_size, y_size) ||
+			!IsValidArmConfiguration(armgoal_anglesV_rad, numofDOFs, map, x_size, y_size))
+		{
+			return false;
+		}
 		return true;
 	}
 
@@ -1094,32 +1097,22 @@ static void plannerRRTStar(
 //                                                                                                                   //
 //*******************************************************************************************************************//
 
-const double NEIGHBOR_RADIUS = PI/20;
-const int MAX_BRANCHING_FACTOR = 10;
-const int INITIAL_NODES_COUNT = 10000;
-
-static void plannerPRM(
+void preprocessPRM(
 	double *map,
 	int x_size,
 	int y_size,
 	double *armstart_anglesV_rad,
 	double *armgoal_anglesV_rad,
-	int numofDOFs,
-	double ***plan,
-	int *planlength)
-{
-	/* TODO: Replace with your implementation */
-	// planner(map, x_size, y_size, armstart_anglesV_rad, armgoal_anglesV_rad, numofDOFs, plan, planlength);
-	// To set a random seed, use std::mt19937 with a specific value.
-	unsigned int prm_seed = 42; // change this value to set a different seed
-	std::mt19937 gen(prm_seed);
-	std::uniform_real_distribution<> uniformDist(0, 2.0 * PI);
+	std::unordered_map<size_t, Node *> &graphSet,
+	int addCount,
+	int maxBranchingFactor,
+	double neighborRadius,
+	std::mt19937 gen,
+	std::uniform_real_distribution<> uniformDist,
+	int numofDOFs){
 
-	// Graph: hashmap where key: hash of joint angles and value is the pointer to the node
-	std::unordered_map<size_t, Node *> graphSet;
-
-	// Build a graph with 500 nodes (Pre-processing step)
-	while(graphSet.size() < INITIAL_NODES_COUNT){
+	// Build a graph (pre-processing step)
+	while(graphSet.size() < addCount){
 
 		printf("\rBuilding graph with %d nodes", (int)graphSet.size());
 		fflush(stdout);
@@ -1135,61 +1128,77 @@ static void plannerPRM(
 			continue;
 		}
 
-		// Add to graph
-		size_t key = getHashKey(randConfig, numofDOFs);
 		Node * newNode = new Node{randConfig, {}};
+		graphSet[getHashKey(newNode->joint_angles, numofDOFs)] = newNode;
 
-		bool isUnique = true;
 		// Iterate over the existing nodes in the graph
-		for(auto it = graphSet.begin(); it != graphSet.end() && newNode->neighbors.size() < MAX_BRANCHING_FACTOR; it++){
+		for(auto it = graphSet.begin(); it != graphSet.end() && newNode->neighbors.size() < maxBranchingFactor; it++){
 			Node * existingNode = it->second;
-			if(!areNeighbors(existingNode, newNode, NEIGHBOR_RADIUS, numofDOFs)){
-				continue;
-			}
-
-			if(equalDoubleArrays(existingNode->joint_angles, newNode->joint_angles, numofDOFs)){
-				isUnique = false;
+			if(!areNeighbors(existingNode, newNode, neighborRadius, numofDOFs)){
 				continue;
 			}
 
 			// Limit the branching factor of neighbor nodes
-			if(existingNode->neighbors.size() >= MAX_BRANCHING_FACTOR){
+			if(existingNode->neighbors.size() >= maxBranchingFactor){
+				continue;
+			}
+
+			// Check if we can connect existingNode and newNode
+			if(!localPlannerConnect(map, x_size, y_size, existingNode->joint_angles, newNode->joint_angles, numofDOFs)){
 				continue;
 			}
 
 			existingNode->neighbors.push_back(newNode);
 			newNode->neighbors.push_back(existingNode);
 		}
-
-		if(isUnique){
-			graphSet[key] = newNode;
-		}
 	}
 
-	std::cout << "Number of nodes in the graph: " << graphSet.size() << std::endl;
+}
 
-	cout << "Printing all the nodes in the graph" << endl;
-	// Print all the nodes in the graph
-	for(auto it = graphSet.begin(); it != graphSet.end(); it++){
-		Node * node = it->second;
-		cout << "Node: " ;
-		for(int i = 0; i < numofDOFs; i++){
-			cout << node->joint_angles[i] << " ";
-		}
 
-		cout << "Neighbors: " << node->neighbors.size();
-		cout << endl;
-	}
+
+static void plannerPRM(
+	double *map,
+	int x_size,
+	int y_size,
+	double *armstart_anglesV_rad,
+	double *armgoal_anglesV_rad,
+	int numofDOFs,
+	double ***plan,
+	int *planlength)
+{
+
+	const double neighborRadius = PI/5;
+	const int maxBranchingFactor = 10;
+	const int initialNodesCount = 10000;
+	const int addCount = 1000;
+
+	unsigned int prm_seed = 42;
+	std::mt19937 gen(prm_seed);
+	std::uniform_real_distribution<> uniformDist(0, 2.0 * PI);
+
+	std::unordered_map<size_t, Node *> graphSet;
+
+	preprocessPRM(
+		map,
+		x_size,
+		y_size,
+		armstart_anglesV_rad,
+		armgoal_anglesV_rad,
+		graphSet,
+		initialNodesCount,
+		maxBranchingFactor,
+		neighborRadius,
+		gen,
+		uniformDist,
+		numofDOFs
+	);
 
 	// Find path from start to goal (Query step)
-
-	// Create goal node
-	Node * goalNode = new Node{armgoal_anglesV_rad, {}};
-	// Create start node
 	Node * startNode = new Node{armstart_anglesV_rad, {}};
+	Node * goalNode = new Node{armgoal_anglesV_rad, {}};
 
 	// Connect start to the nearest node
-	// TODO: The nearest nodes might not always connect
 	Node * startNearestNode = getNearestConnectableNode(map, x_size, y_size, startNode, graphSet, numofDOFs);
 	if(startNearestNode == nullptr){
 		cout << "No nearest connectable node found for start" << endl;
@@ -1210,9 +1219,7 @@ static void plannerPRM(
 	cout << ")" << endl;
 
 
-
 	// Connect goal to the nearest node
-	// TODO: The nearest nodes might not always connect
 	Node * goalNearestNode = getNearestConnectableNode(map, x_size, y_size, goalNode, graphSet, numofDOFs);
 	if(goalNearestNode == nullptr){
 		cout << "No nearest connectable node found for goal" << endl;
@@ -1266,17 +1273,16 @@ static void plannerPRM(
 	}
 	printf("\n");
 
+	bool found_path = false;
 	while(!openSet.empty()){
+
+
+		printf("\rA* Search Progress: %d", (int)openSet.size());
+		fflush(stdout);
+
 		// Pop the state with lowest f value
 		Node* currentNode = openSet.top();
 		openSet.pop();
-
-		// Print the expanded node
-		printf("Expanded node: ");
-		for(int i = 0; i < numofDOFs; i++){
-			printf("%.3f ", currentNode->joint_angles[i]);
-		}
-		printf("\n");
 
 		std::size_t currentNodeKey = getHashKey(currentNode->joint_angles, numofDOFs);
 
@@ -1298,7 +1304,9 @@ static void plannerPRM(
             while(curr->parent != nullptr) {
                 curr = curr->parent;
 				pathLength++;
+				printf("\rPath length: %d", pathLength);
             }
+			found_path = true;
             break;
 		}
 
@@ -1307,20 +1315,19 @@ static void plannerPRM(
         {
             std::size_t neighborKey = getHashKey(neighbor->joint_angles, numofDOFs);
 
-			// Print the neighbor
-			printf("Neighbor: ");
-			for(int i = 0; i < numofDOFs; i++){
-				printf("%.3f ", neighbor->joint_angles[i]);
-			}
-			printf("\n");
-
             // Skip if already in closed set
             if (closedSet.count(neighborKey) > 0)
             {
                 continue;
             }
 
-            float newG = getGValue(currentNode, neighbor, numofDOFs);
+            // Skip if neighbor is the current node (avoid self-loops)
+            if (neighbor == currentNode)
+            {
+                continue;
+            }
+
+            float newG = currentNode->g_val + getGValue(currentNode, neighbor, numofDOFs);
             float newH = getHeuristic(neighbor, goalNode, numofDOFs);
             float newF = newG + newH;
 
@@ -1345,7 +1352,13 @@ static void plannerPRM(
 		bestGVals[currentNodeKey] = currentNode->g_val;
 	}
 
+	if(!found_path){
+		cout << "No path found between start and goal" << endl;
+		return;
+	}
+
 	// Construct the path
+	printf("Constructing path\n");
 	*planlength = pathLength;
 	*plan = (double **)malloc(pathLength * sizeof(double *));
 	Node * currentNode = goalNode;
