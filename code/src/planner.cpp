@@ -754,6 +754,10 @@ static void plannerRRTConnect(
 	double ***plan,
 	int *planlength)
 {
+
+	// Get starting time
+	auto start = std::chrono::high_resolution_clock::now();
+
 	const int maxIterations = 1e5;
 	const double epsilon = PI/10;
 
@@ -927,6 +931,11 @@ static void plannerRRTConnect(
 			}
 			cout << "Added path from qNewBConnected to goal to plan" << endl;
 			cout << "Found path between start and goal" << endl;
+
+			// Get ending time
+			auto end = std::chrono::high_resolution_clock::now();
+			auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
+			cout << "RRT Connect Time: " << duration.count() << " milliseconds" << endl;
 
 			return;
 		}
