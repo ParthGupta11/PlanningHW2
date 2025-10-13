@@ -661,8 +661,8 @@ static void plannerRRT(
 
 	while(graphSet.size() < maxIterations){
 
-		printf("\rRRT Graph Size: %d", (int)graphSet.size());
-		fflush(stdout);
+		// printf("\rRRT Graph Size: %d", (int)graphSet.size());
+		// fflush(stdout);
 
 		// Randomly sample a configuration with goal conditioning
 		double * randConfig = new double [numofDOFs];
@@ -732,6 +732,8 @@ static void plannerRRT(
 			auto end = std::chrono::high_resolution_clock::now();
 			auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
 			cout << "RRT Time: " << duration.count() << " milliseconds" << endl;
+
+			std::cout << "VERTICES_GENERATED: " << graphSet.size() << std::endl;
 
 			return;
 		}
@@ -938,6 +940,9 @@ static void plannerRRTConnect(
 			auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
 			cout << "RRT Connect Time: " << duration.count() << " milliseconds" << endl;
 
+			// Print the combined number of vertices generated
+			std::cout << "VERTICES_GENERATED: " << startGraphSet.size() + goalGraphSet.size() << std::endl;
+
 			return;
 		}
 
@@ -966,9 +971,9 @@ static void plannerRRTStar(
 	auto start = std::chrono::high_resolution_clock::now();
 
 	const int maxIterations = 1e5;
-	const double epsilon = PI/10;
+	const double epsilon = PI/5;
 	const double goalRadius = PI/20;
-	const float goalConditionProb = 0.10;
+	const float goalConditionProb = 0.25;
 	const double rewireRadius = PI/5; // Radius for finding near neighbors for rewiring
 
 	*plan = NULL;
@@ -1096,6 +1101,9 @@ static void plannerRRTStar(
 			auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
 			cout << "RRT Star Time: " << duration.count() << " milliseconds" << endl;
 
+			// Print the combined number of vertices generated
+			std::cout << "VERTICES_GENERATED: " << graphSet.size() << std::endl;
+
 			return;
 		}
 	}
@@ -1124,8 +1132,8 @@ void preprocessPRM(
 	// Build a graph (pre-processing step)
 	while(graphSet.size() < addCount){
 
-		printf("\rBuilding graph with %d nodes", (int)graphSet.size());
-		fflush(stdout);
+		// printf("\rBuilding graph with %d nodes", (int)graphSet.size());
+		// fflush(stdout);
 
 		// Sample random configuration
 		double * randConfig = new double [numofDOFs];
@@ -1289,8 +1297,8 @@ static void plannerPRM(
 	while(!openSet.empty()){
 
 
-		printf("\rA* Search Progress: %d", (int)openSet.size());
-		fflush(stdout);
+		// printf("\rA* Search Progress: %d", (int)openSet.size());
+		// fflush(stdout);
 
 		// Pop the state with lowest f value
 		Node* currentNode = openSet.top();
@@ -1394,6 +1402,8 @@ static void plannerPRM(
 	auto end = std::chrono::high_resolution_clock::now();
 	auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
 	cout << "PRM Time: " << duration.count() << " milliseconds" << endl;
+
+	std::cout << "VERTICES_GENERATED: " << initialNodesCount << std::endl;
 }
 
 void generateRandomConfigurations(double *map, int x_size, int y_size, int numofDOFs){
