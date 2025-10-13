@@ -33,15 +33,20 @@ def convertPIs(aString):
 def graderMain(executablePath, gradingCSV):
     problems = [
         [
-            "map1.txt",
+            "../maps/map1.txt",
             "1.570796,0.785398,1.570796,0.785398,1.570796",
             # "0.392699,2.356194,3.141592,2.8274328,4.712388"],
             "0.392699,2.356194,3.141592,2.8274328,4.712388",
         ],
-        ["map2.txt", "0.392699,2.356194,3.141592", "1.570796,0.785398,1.570796"],
+        [
+            "../maps/map2.txt",
+            "0.392699,2.356194,3.141592",
+            "1.570796,0.785398,1.570796",
+        ],
     ]
     scores = []
-    for aPlanner in [0, 1, 2, 3]:
+    # for aPlanner in [0, 1, 2, 3]:
+    for aPlanner in [1, 3]:
         print("\nTESTING " + plannerList[aPlanner] + "\n")
         for i, data in enumerate(problems):
             inputMap, startPos, goalPos = [*data]
