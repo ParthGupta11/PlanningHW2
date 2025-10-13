@@ -497,7 +497,7 @@ Node * getNewConfiguration(double *map, int x_size, int y_size, const Node *qNea
 		if (distance < fabs(qNearest->joint_angles[j] - qRand->joint_angles[j]))
 			distance = fabs(qNearest->joint_angles[j] - qRand->joint_angles[j]);
 	}
-	int numofsamples = (int)(distance / (PI / 50));
+	int numofsamples = (int)(distance / (PI / 40));
 
 	if (numofsamples < 2){
 		double* newAngles = new double[numofDOFs];
