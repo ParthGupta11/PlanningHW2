@@ -638,10 +638,10 @@ static void plannerRRT(
 	// Get starting time
 	auto start = std::chrono::high_resolution_clock::now();
 
-	const double epsilon = PI/10;
+	const double epsilon = PI/5;
 	const int maxIterations = 1e5;
 	const double goalRadius = PI/20;
-	const float goalConditionProb = 0.30;
+	const float goalConditionProb = 0.25;
 
 	*plan = NULL;
 	*planlength = 0;
